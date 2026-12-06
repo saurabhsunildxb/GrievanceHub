@@ -1,0 +1,368 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CONTRACTOR
+  LEVEL_1_OFFICER
+  LEVEL_2_OFFICER
+  LEVEL_3_OFFICER
+  ADMIN
+}
+
+enum OfficerLevel {
+  LEVEL_1
+  LEVEL_2
+  LEVEL_3
+}
+
+enum GrievanceCategory {
+  PAYMENT_DELAY
+  RFI_INSPECTION_DELAY
+  DRAWING_APPROVAL_DELAY
+  LAND_SITE_HINDRANCE
+  UTILITY_SHIFTING
+  EXTENSION_OF_TIME
+  CONTRACT_DISPUTE
+  SITE_ACCESS
+  SAFETY_COMPLIANCE
+  QUALITY_ISSUE
+  OTHER
+}
+
+enum GrievanceStatus {
+  SUBMITTED
+  ACKNOWLEDGED
+  UNDER_REVIEW
+  AWAITING_CONTRACTOR
+  IN_PROGRESS
+  PAUSED
+  ESCALATED
+  RESOLVED
+  REOPENED
+  BREACHED
+  CLOSED
+  REJECTED
+}
+
+enum HistoryAction {
+  SUBMITTED
+  ASSIGNED
+  ACKNOWLEDGED
+  STATUS_CHANGED
+  PUBLIC_RESPONSE
+  INFO_REQUESTED
+  INFO_PROVIDED
+  PAUSED
+  RESUMED
+  ESCALATED
+  BREACHED
+  RESOLVED
+  ACCEPTED
+  DISPUTED
+  REOPENED
+  AUTO_CLOSED
+  CLOSED
+}
+
+enum NotificationType {
+  GRIEVANCE_SUBMITTED
+  GRIEVANCE_ASSIGNED
+  GRIEVANCE_ACKNOWLEDGED
+  SLA_WARNING
+  GRIEVANCE_ESCALATED
+  GRIEVANCE_RESOLVED
+  SYSTEM
+}
+
+enum OutboxChannel {
+  EMAIL
+  WEBHOOK
+}
+
+enum OutboxStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+}
+
+model Company {
+  id           String   @id @default(uuid())
+  name         String
+  code         String   @unique
+  contactEmail String
+  contactPhone String?
+  address      String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  users           User[]
+  grievances      Grievance[]
+  companyPackages CompanyPackage[]
+
+  @@index([isActive])
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  fullName     String
+  role         Role
+  companyId    String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  company             Company?           @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  submittedGrievances Grievance[]        @relation("SubmittedBy")
+  assignedGrievances  Grievance[]        @relation("AssignedOfficer")
+  routingRules        RoutingRule[]
+  historyEntries      GrievanceHistory[]
+  internalNotes       InternalNote[]
+  pausedGrievances    GrievancePause[]   @relation("PausedBy")
+  resumedGrievances   GrievancePause[]   @relation("ResumedBy")
+  notifications       Notification[]
+  updatedSettings     SystemSetting[]
+
+  @@index([role])
+  @@index([companyId])
+  @@index([isActive])
+}
+
+model Package {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  grievances      Grievance[]
+  routingRules    RoutingRule[]
+  companyPackages CompanyPackage[]
+
+  @@index([isActive])
+}
+
+model CompanyPackage {
+  companyId String
+  packageId String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  package Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@id([companyId, packageId])
+  @@index([packageId])
+}
+
+model Grievance {
+  id                String            @id @default(uuid())
+  grievanceNumber   String            @unique
+  companyId         String
+  packageId         String
+  submittedById     String
+  assignedOfficerId String?
+  category          GrievanceCategory
+  subject           String
+  description       String
+  amount             Decimal?          @db.Decimal(14, 2)
+  relatedReference      String?
+  attachments           Json?             @default("[]")
+  linkedGrievanceId     String?
+  routingSnapshot       Json?
+  currentLevel          OfficerLevel      @default(LEVEL_1)
+  status                GrievanceStatus   @default(SUBMITTED)
+  originalDeadline      DateTime          @db.Timestamptz(3)
+  currentDeadline       DateTime          @db.Timestamptz(3)
+  acknowledgementDeadline DateTime?       @db.Timestamptz(3)
+  resolutionDeadline    DateTime?         @db.Timestamptz(3)
+  submittedAt        DateTime          @default(now()) @db.Timestamptz(3)
+  acknowledgedAt     DateTime?         @db.Timestamptz(3)
+  resolvedAt         DateTime?         @db.Timestamptz(3)
+  escalatedAt        DateTime?         @db.Timestamptz(3)
+  escalationCount    Int               @default(0)
+  disputedAt         DateTime?         @db.Timestamptz(3)
+  reopenedAt         DateTime?         @db.Timestamptz(3)
+  closedAt           DateTime?         @db.Timestamptz(3)
+  resolutionSummary  String?
+  disputeReason      String?
+  createdAt         DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @db.Timestamptz(3)
+
+  company         Company              @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  package         Package              @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  submittedBy     User                 @relation("SubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
+  assignedOfficer User?                @relation("AssignedOfficer", fields: [assignedOfficerId], references: [id], onDelete: SetNull)
+  linkedGrievance Grievance?           @relation("LinkedGrievance", fields: [linkedGrievanceId], references: [id], onDelete: SetNull)
+  linkedChildren  Grievance[]          @relation("LinkedGrievance")
+  history         GrievanceHistory[]
+  internalNotes   InternalNote[]
+  pauses          GrievancePause[]
+  notifications   Notification[]
+  outboxItems     NotificationOutbox[]
+
+  @@index([companyId])
+  @@index([packageId])
+  @@index([submittedById])
+  @@index([assignedOfficerId])
+  @@index([status])
+  @@index([currentLevel])
+  @@index([currentDeadline])
+  @@index([submittedAt])
+}
+
+model RoutingRule {
+  id              String             @id @default(uuid())
+  name            String             @unique
+  packageId       String?
+  category        GrievanceCategory?
+  level           OfficerLevel
+  targetOfficerId String
+  slaWorkingDays  Int
+  priority        Int                @default(100)
+  isActive        Boolean            @default(true)
+  createdAt       DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime           @updatedAt @db.Timestamptz(3)
+
+  package       Package? @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  targetOfficer User     @relation(fields: [targetOfficerId], references: [id], onDelete: Restrict)
+
+  @@index([packageId, category, level, isActive])
+  @@index([priority])
+}
+
+model Holiday {
+  id          String   @id @default(uuid())
+  date        DateTime @unique @db.Date
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([date])
+}
+
+model GrievanceHistory {
+  id          String           @id @default(uuid())
+  grievanceId String
+  actorId     String?
+  action      HistoryAction
+  fromStatus  GrievanceStatus?
+  toStatus    GrievanceStatus?
+  fromLevel   OfficerLevel?
+  toLevel     OfficerLevel?
+  comment     String?
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+
+  grievance Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  actor     User?     @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([grievanceId, createdAt])
+}
+
+model InternalNote {
+  id          String   @id @default(uuid())
+  grievanceId String
+  authorId    String
+  note        String
+  attachments Json?    @default("[]")
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  grievance Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  author    User      @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([grievanceId, createdAt])
+}
+
+model GrievancePause {
+  id                String    @id @default(uuid())
+  grievanceId       String
+  pausedById        String
+  resumedById       String?
+  reason            String
+  pausedAt          DateTime  @default(now()) @db.Timestamptz(3)
+  resumedAt         DateTime? @db.Timestamptz(3)
+  pausedWorkingDays Int?
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  grievance Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  pausedBy  User      @relation("PausedBy", fields: [pausedById], references: [id], onDelete: Restrict)
+  resumedBy User?     @relation("ResumedBy", fields: [resumedById], references: [id], onDelete: SetNull)
+
+  @@index([grievanceId, pausedAt])
+}
+
+model Notification {
+  id          String           @id @default(uuid())
+  userId      String
+  grievanceId String?
+  title       String
+  message     String
+  type        NotificationType
+  isRead      Boolean          @default(false)
+  readAt      DateTime?        @db.Timestamptz(3)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grievance Grievance? @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model NotificationOutbox {
+  id             String        @id @default(uuid())
+  grievanceId    String?
+  recipientEmail String
+  subject        String
+  body           String
+  channel        OutboxChannel @default(EMAIL)
+  status         OutboxStatus  @default(PENDING)
+  dedupeKey      String?       @unique
+  attempts       Int           @default(0)
+  lastError      String?
+  scheduledAt    DateTime      @default(now()) @db.Timestamptz(3)
+  sentAt         DateTime?     @db.Timestamptz(3)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+
+  grievance Grievance? @relation(fields: [grievanceId], references: [id], onDelete: SetNull)
+
+  @@index([status, scheduledAt])
+}
+
+model ScheduledJob {
+  id            String    @id @default(uuid())
+  jobName       String    @unique
+  lockedUntil   DateTime  @default(now()) @db.Timestamptz(3)
+  lockedBy      String?
+  lastRunAt     DateTime? @db.Timestamptz(3)
+  lastSuccessAt DateTime? @db.Timestamptz(3)
+  lastError     String?
+  runCount      Int       @default(0)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+}
+
+model SystemSetting {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  value       String
+  description String?
+  updatedById String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+}
